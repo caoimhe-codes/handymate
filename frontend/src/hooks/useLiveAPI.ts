@@ -15,6 +15,7 @@ export function useLiveAPI(experience: string = "Unknown", inventory: string[] =
     
     const wsRef = useRef<WebSocket | null>(null);
     const audioContextRef = useRef<AudioContext | null>(null);
+    const lastSpeakerRef = useRef<'user' | 'handymate' | null>(null);
     const [stream, setStream] = useState<MediaStream | null>(null);
     const streamRef = useRef<MediaStream | null>(null);
     const videoIntervalRef = useRef<NodeJS.Timeout | null>(null);
@@ -226,6 +227,7 @@ export function useLiveAPI(experience: string = "Unknown", inventory: string[] =
                 setConnected(true);
                 setIsConnecting(false);
                 transcriptRef.current = ""; // clear transcript on new call
+                lastSpeakerRef.current = null;
                 console.log('Connected to backend WebSocket');
                 startStreaming(newStream);
             };
@@ -247,6 +249,26 @@ export function useLiveAPI(experience: string = "Unknown", inventory: string[] =
                                 currentAudioSourceRef.current.stop(); // Stop current playing 
                                 currentAudioSourceRef.current = null;
                             }
+                        }
+
+                        // Written transcript of the spoken call (both sides), sent in
+                        // small fragments. Label each change of speaker so the
+                        // end-of-call summary can tell who said what.
+                        const heard = parsed.serverContent?.inputTranscription?.text;
+                        const spoken = parsed.serverContent?.outputTranscription?.text;
+                        if (heard) {
+                            if (lastSpeakerRef.current !== 'user') {
+                                transcriptRef.current += "\nUser: ";
+                                lastSpeakerRef.current = 'user';
+                            }
+                            transcriptRef.current += heard;
+                        }
+                        if (spoken) {
+                            if (lastSpeakerRef.current !== 'handymate') {
+                                transcriptRef.current += "\nHandyMate: ";
+                                lastSpeakerRef.current = 'handymate';
+                            }
+                            transcriptRef.current += spoken;
                         }
 
                         if (parsed.serverContent && parsed.serverContent.modelTurn) {

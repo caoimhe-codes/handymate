@@ -149,9 +149,10 @@ wss.on('connection', async (clientWs, req) => {
         console.log(`[Rehydrating Active Project Context]: ${activeProjectSummary}`);
     }
     
-    try {
-        // Connect via SDK instead of raw WebSockets!
-        session = await ai.live.connect({
+    // Ask Gemini for a written transcript of both sides of the call, so the
+    // frontend can build the project summary when the call ends. If the model
+    // rejects those options we retry without them so calls keep working.
+    const connectLive = (withTranscription) => ai.live.connect({
             model: 'gemini-2.5-flash-native-audio-latest', // The new audio model released today
             config: {
                 systemInstruction: {
@@ -159,7 +160,8 @@ wss.on('connection', async (clientWs, req) => {
                         text: baseInstructions 
                     }]
                 },
-                responseModalities: ["AUDIO"]
+                responseModalities: ["AUDIO"],
+                ...(withTranscription ? { inputAudioTranscription: {}, outputAudioTranscription: {} } : {})
             },
             callbacks: {
                 onopen: () => {
@@ -181,6 +183,14 @@ wss.on('connection', async (clientWs, req) => {
                 }
             }
         });
+
+    try {
+        try {
+            session = await connectLive(true);
+        } catch (transcriptionErr) {
+            console.error("Live API connect with transcription failed, retrying without:", transcriptionErr);
+            session = await connectLive(false);
+        }
         
         // Kick off the conversation explicitly
         session.sendClientContent({

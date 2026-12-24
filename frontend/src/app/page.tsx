@@ -353,6 +353,8 @@ export default function Home() {
                     previousSteps: activeProject?.steps
                 })
             });
+            // Never save a failed summary as if it were a project
+            if (!res.ok) throw new Error(`Summary request failed (${res.status})`);
             const summaryJson = await res.json();
             
             // Save to Firestore: update existing if resuming, else create new
