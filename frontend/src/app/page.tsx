@@ -38,6 +38,8 @@ export default function Home() {
     const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
     // False while the backend host is still waking from sleep
     const [backendReady, setBackendReady] = useState(false);
+    // Shown on the sign-in screen when Google sign-in fails or is blocked
+    const [loginError, setLoginError] = useState<string | null>(null);
     
     // Summary & Projects State
     const [projects, setProjects] = useState<Project[]>([]);
@@ -407,10 +409,21 @@ export default function Home() {
                         </p>
                         <button 
                             onClick={async () => {
+                                setLoginError(null);
                                 try {
                                     await loginWithGoogle();
                                 } catch (e) {
                                     console.error("Login failed", e);
+                                    const code = (e as { code?: string })?.code || "";
+                                    if (code === "auth/unauthorized-domain") {
+                                        setLoginError(`Sign-in is not allowed from this address yet (${window.location.hostname}). Add it under Authorised domains in Firebase Authentication settings.`);
+                                    } else if (code === "auth/popup-blocked") {
+                                        setLoginError("The Google sign-in window was blocked. Allow pop-ups for this site and try again.");
+                                    } else if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
+                                        setLoginError("The Google sign-in window closed before sign-in finished. Please try again.");
+                                    } else {
+                                        setLoginError(`Sign-in failed${code ? ` (${code})` : ""}. Private or Incognito tabs often block it, so try a normal tab.`);
+                                    }
                                 }
                             }}
                             className="w-full py-4 bg-teal-500 hover:bg-teal-400 text-teal-950 font-black rounded-2xl shadow-[0_0_30px_rgba(20,184,166,0.3)] transition-all hover:-translate-y-1 flex items-center justify-center gap-3"
@@ -423,6 +436,11 @@ export default function Home() {
                             </svg>
                             Sign in with Google
                         </button>
+                        {loginError && (
+                            <p role="alert" className="mt-5 text-sm text-red-300 bg-red-500/10 border border-red-500/30 rounded-xl p-3 leading-relaxed">
+                                {loginError}
+                            </p>
+                        )}
                     </div>
                 </div>
             </div>
