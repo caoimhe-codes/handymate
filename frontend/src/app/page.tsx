@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useLiveAPI } from "@/hooks/useLiveAPI";
 import { useRouter } from "next/navigation";
 import { db } from "@/lib/firebase/config";
-import { collection, addDoc, onSnapshot, query, orderBy, doc, updateDoc } from "firebase/firestore";
+import { collection, addDoc, onSnapshot, query, orderBy, doc, updateDoc, getDoc } from "firebase/firestore";
 import Image from "next/image";
 import { loginWithGoogle, logout } from "@/lib/firebase/auth";
 import { auth } from "@/lib/firebase/config";
@@ -36,6 +36,8 @@ export default function Home() {
     const [authUser, setAuthUser] = useState<User | null>(null);
     const [isAuthReady, setIsAuthReady] = useState(false);
     const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+    // False while the backend host is still waking from sleep
+    const [backendReady, setBackendReady] = useState(false);
     
     // Summary & Projects State
     const [projects, setProjects] = useState<Project[]>([]);
@@ -65,20 +67,81 @@ export default function Home() {
     const [isScanningTools, setIsScanningTools] = useState(false);
     const [scanStream, setScanStream] = useState<MediaStream | null>(null);
 
+    // Wake the backend as soon as the page opens. A sleeping host can take up to
+    // a minute to start, so we begin now instead of when the user taps Call.
     useEffect(() => {
         if (typeof window === "undefined") return;
-        const unsubscribe = onAuthStateChanged(auth, (user) => {
+        let cancelled = false;
+        const apiUrl = getApiUrl();
+        const MAX_ATTEMPTS = 30; // roughly 90 seconds, then stop blocking the button
+
+        const ping = async (attempt: number) => {
+            if (cancelled) return;
+            try {
+                const res = await fetch(`${apiUrl}/health`, { cache: "no-store" });
+                // Any answer from our own server (even a 404 from an older
+                // backend without /health) means it is awake.
+                if (res.status < 500) {
+                    if (!cancelled) setBackendReady(true);
+                    return;
+                }
+            } catch {
+                // Still asleep or unreachable: fall through and retry
+            }
+            if (attempt >= MAX_ATTEMPTS) {
+                if (!cancelled) setBackendReady(true);
+                return;
+            }
+            setTimeout(() => ping(attempt + 1), 3000);
+        };
+        ping(1);
+        return () => { cancelled = true; };
+    }, []);
+
+    useEffect(() => {
+        if (typeof window === "undefined") return;
+        const unsubscribe = onAuthStateChanged(auth, async (user) => {
             if (user) {
                 setAuthUser(user);
                 setUserId(user.uid);
-                
-                const exp = localStorage.getItem("handymate_experience");
-                const inv = localStorage.getItem("handymate_inventory");
-                if (!exp || !inv) {
+
+                // The account (Firestore) is the source of truth for the profile,
+                // so a new device or browser restores it instead of re-onboarding.
+                let exp: string | null = null;
+                let inv: string[] | null = null;
+                try {
+                    const snap = await getDoc(doc(db, "users", user.uid));
+                    const data = snap.data();
+                    if (data && typeof data.experienceLevel === "string" && Array.isArray(data.inventory)) {
+                        exp = data.experienceLevel;
+                        inv = data.inventory as string[];
+                    }
+                } catch (e) {
+                    console.error("Could not load profile from account", e);
+                }
+
+                // Fall back to this browser's saved copy (offline, or older accounts)
+                if (exp === null || inv === null) {
+                    const localExp = localStorage.getItem("handymate_experience");
+                    const localInv = localStorage.getItem("handymate_inventory");
+                    if (localExp && localInv) {
+                        try {
+                            inv = JSON.parse(localInv);
+                            exp = localExp;
+                        } catch {
+                            inv = null;
+                        }
+                    }
+                }
+
+                if (exp === null || inv === null) {
                     router.push("/onboarding");
                 } else {
+                    localStorage.setItem("handymate_user_id", user.uid);
+                    localStorage.setItem("handymate_experience", exp);
+                    localStorage.setItem("handymate_inventory", JSON.stringify(inv));
                     setExperience(exp);
-                    setInventory(JSON.parse(inv));
+                    setInventory(inv);
                     setIsAuthReady(true);
                 }
             } else {
@@ -572,7 +635,7 @@ export default function Home() {
                         {!connected ? (
                             <button 
                                 onClick={() => connect()}
-                                disabled={isConnecting}
+                                disabled={isConnecting || !backendReady}
                                 className="group relative px-10 py-5 bg-teal-500 hover:bg-teal-400 text-teal-950 rounded-2xl font-black text-lg shadow-[0_0_40px_-5px_rgba(20,184,166,0.5)] transition-all hover:shadow-[0_0_60px_-5px_rgba(20,184,166,0.7)] hover:-translate-y-1 active:translate-y-0 disabled:opacity-50 disabled:hover:-translate-y-0 disabled:hover:shadow-[0_0_40px_-5px_rgba(20,184,166,0.5)]"
                             >
                                 <span className="flex items-center gap-3">
@@ -580,6 +643,11 @@ export default function Home() {
                                         <>
                                             <span className="w-6 h-6 border-4 border-teal-950/20 border-t-teal-950 rounded-full animate-spin"></span>
                                             Connecting...
+                                        </>
+                                    ) : !backendReady ? (
+                                        <>
+                                            <span className="w-6 h-6 border-4 border-teal-950/20 border-t-teal-950 rounded-full animate-spin"></span>
+                                            Waking up HandyMate...
                                         </>
                                     ) : (
                                         <>

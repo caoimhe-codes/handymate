@@ -22,6 +22,12 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
+// Lightweight health check. The frontend calls this as soon as it loads so a
+// sleeping host starts waking up before the user tries to start a call.
+app.get('/health', (req, res) => {
+    res.json({ status: "ok" });
+});
+
 app.post('/api/summarize', async (req, res) => {
     try {
         const { transcript, experience, inventory, previousSummary, previousSteps } = req.body;
