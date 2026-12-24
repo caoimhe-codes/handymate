@@ -40,6 +40,14 @@ export default function Home() {
     const [backendReady, setBackendReady] = useState(false);
     // Shown on the sign-in screen when Google sign-in fails or is blocked
     const [loginError, setLoginError] = useState<string | null>(null);
+
+    // Saving progress during a call (on pause, or when the tab is hidden)
+    type SaveStatus = "idle" | "saving" | "saved" | "nothing" | "error";
+    const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
+    // Project created or updated by the current call, so later saves update it
+    const sessionProjectIdRef = useRef<string | null>(null);
+    const saveInFlightRef = useRef<Promise<void> | null>(null);
+    const lastSavedLengthRef = useRef(0);
     
     // Summary & Projects State
     const [projects, setProjects] = useState<Project[]>([]);
@@ -321,6 +329,7 @@ export default function Home() {
 
     const handleEndCall = () => {
         disconnect();
+        setSaveStatus("idle");
         // Do not clear activeProject here yet so it can be passed to the summary generation!
         const currentTranscript = transcriptRef.current;
         if (currentTranscript && currentTranscript.trim().length > 10) {
@@ -329,6 +338,108 @@ export default function Home() {
             setShowSummaryModal(true);
         }
     };
+
+    // Summarise the transcript and write it to the user's projects. Every save
+    // in one call targets the same project, so pausing twice or pausing and
+    // then ending never creates duplicates.
+    const saveProject = async (textToSummarize: string) => {
+        if (!userId) return;
+        const apiUrl = getApiUrl();
+        const res = await fetch(`${apiUrl}/api/summarize`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                transcript: textToSummarize,
+                experience,
+                inventory: inventory.join(", "),
+                activeProjectId: activeProject?.id,
+                previousSummary: activeProject?.summary,
+                previousSteps: activeProject?.steps
+            })
+        });
+        // Never save a failed summary as if it were a project
+        if (!res.ok) throw new Error(`Summary request failed (${res.status})`);
+        const summaryJson = await res.json();
+
+        // Update the resumed project, or the one this call already created; else create new
+        const targetId = activeProject?.id || sessionProjectIdRef.current;
+        if (targetId) {
+            await updateDoc(doc(db, "users", userId, "projects", targetId), {
+                ...summaryJson,
+                updatedAt: new Date() // track when it was amended
+            });
+        } else {
+            const created = await addDoc(collection(db, "users", userId, "projects"), {
+                ...summaryJson,
+                createdAt: new Date()
+            });
+            sessionProjectIdRef.current = created.id;
+        }
+    };
+
+    // Quiet save while the call is still open (pause, or tab hidden). No modal,
+    // and the call and active project are left untouched.
+    const saveProgress = () => {
+        const text = transcriptRef.current || "";
+        if (!userId) return;
+        if (text.trim().length <= 10) {
+            setSaveStatus("nothing");
+            return;
+        }
+        if (saveInFlightRef.current) return;
+        if (text.length === lastSavedLengthRef.current) {
+            setSaveStatus("saved");
+            return;
+        }
+        setSaveStatus("saving");
+        const job = saveProject(text)
+            .then(() => {
+                lastSavedLengthRef.current = text.length;
+                setSaveStatus("saved");
+            })
+            .catch((e) => {
+                console.error("Could not save progress", e);
+                setSaveStatus("error");
+            })
+            .finally(() => {
+                saveInFlightRef.current = null;
+            });
+        saveInFlightRef.current = job;
+    };
+    // Keep the latest version reachable from event listeners without re-subscribing
+    const saveProgressRef = useRef(saveProgress);
+    useEffect(() => {
+        saveProgressRef.current = saveProgress;
+    });
+
+    const handlePauseToggle = () => {
+        const willPause = !isPaused;
+        togglePause();
+        if (willPause) {
+            saveProgress();
+        } else {
+            setSaveStatus("idle");
+        }
+    };
+
+    // A new call starts with a clean slate
+    useEffect(() => {
+        if (connected) {
+            sessionProjectIdRef.current = null;
+            lastSavedLengthRef.current = 0;
+        }
+    }, [connected]);
+
+    // Best effort: save when the tab is hidden or closed mid-call. Phones may
+    // stop the page before this finishes, so pausing is the dependable route.
+    useEffect(() => {
+        if (!connected) return;
+        const onHidden = () => {
+            if (document.visibilityState === "hidden") saveProgressRef.current();
+        };
+        document.addEventListener("visibilitychange", onHidden);
+        return () => document.removeEventListener("visibilitychange", onHidden);
+    }, [connected]);
 
     const handleGenerateSummary = async (autoTranscript?: unknown) => {
         const textToSummarize = typeof autoTranscript === "string" ? autoTranscript : summaryInput;
@@ -340,36 +451,12 @@ export default function Home() {
         }
         
         try {
-            const apiUrl = getApiUrl();
-            const res = await fetch(`${apiUrl}/api/summarize`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    transcript: textToSummarize,
-                    experience,
-                    inventory: inventory.join(", "),
-                    activeProjectId: activeProject?.id,
-                    previousSummary: activeProject?.summary,
-                    previousSteps: activeProject?.steps
-                })
-            });
-            // Never save a failed summary as if it were a project
-            if (!res.ok) throw new Error(`Summary request failed (${res.status})`);
-            const summaryJson = await res.json();
-            
-            // Save to Firestore: update existing if resuming, else create new
-            if (activeProject && activeProject.id) {
-                await updateDoc(doc(db, "users", userId, "projects", activeProject.id), {
-                    ...summaryJson,
-                    updatedAt: new Date() // track when it was amended
-                });
-            } else {
-                await addDoc(collection(db, "users", userId, "projects"), {
-                    ...summaryJson,
-                    createdAt: new Date()
-                });
-            }
+            // Let any quiet save finish first so we update its project, not add a second
+            if (saveInFlightRef.current) await saveInFlightRef.current;
+            await saveProject(textToSummarize);
 
+            sessionProjectIdRef.current = null;
+            lastSavedLengthRef.current = 0;
             setShowSummaryModal(false);
             setSummaryInput("");
             setActiveProject(null); // safely wipe active state now
@@ -651,10 +738,18 @@ export default function Home() {
                 {/* Control Bar */}
                 <div className="h-32 bg-teal-950/80 backdrop-blur-2xl border-t border-teal-800/40 flex items-center justify-center px-6 relative z-20">
                     <div className="absolute inset-0 bg-gradient-to-t from-teal-900/20 to-transparent pointer-events-none" />
+                    {connected && saveStatus !== "idle" && (
+                        <div role="status" className={`absolute bottom-2 left-0 right-0 text-center text-xs font-semibold z-10 ${saveStatus === "error" ? "text-red-300" : saveStatus === "saved" ? "text-teal-300" : "text-teal-200/70"}`}>
+                            {saveStatus === "saving" && "Saving your progress..."}
+                            {saveStatus === "saved" && "Progress saved to your projects"}
+                            {saveStatus === "nothing" && "Nothing to save yet"}
+                            {saveStatus === "error" && "Could not save progress. Press End Call to try again."}
+                        </div>
+                    )}
                     <div className="flex gap-6 items-center relative z-10">
                         {!connected ? (
                             <button 
-                                onClick={() => connect()}
+                                onClick={() => { setSaveStatus("idle"); connect(); }}
                                 disabled={isConnecting || !backendReady}
                                 className="group relative px-10 py-5 bg-teal-500 hover:bg-teal-400 text-teal-950 rounded-2xl font-black text-lg shadow-[0_0_40px_-5px_rgba(20,184,166,0.5)] transition-all hover:shadow-[0_0_60px_-5px_rgba(20,184,166,0.7)] hover:-translate-y-1 active:translate-y-0 disabled:opacity-50 disabled:hover:-translate-y-0 disabled:hover:shadow-[0_0_40px_-5px_rgba(20,184,166,0.5)]"
                             >
@@ -682,7 +777,7 @@ export default function Home() {
                         ) : (
                             <>
                                 <button 
-                                    onClick={togglePause}
+                                    onClick={handlePauseToggle}
                                     className={`px-8 py-5 border ${isPaused ? 'bg-amber-500/20 border-amber-500/40 text-amber-400' : 'bg-teal-800/30 border-teal-600/30 hover:bg-teal-800/50 text-teal-300'} rounded-2xl font-bold text-lg transition-all hover:-translate-y-1 active:translate-y-0 flex items-center gap-3`}
                                 >
                                     {isPaused ? (
@@ -817,6 +912,7 @@ export default function Home() {
                                                         e.stopPropagation();
                                                         setActiveProject(proj);
                                                         window.scrollTo({ top: 0, behavior: 'smooth' });
+                                                        setSaveStatus("idle");
                                                         connect({ summary: proj.summary, steps: proj.steps });
                                                     }}
                                                     className="w-full mt-5 py-3 bg-teal-500/20 hover:bg-teal-500/40 border border-teal-500/50 text-teal-300 rounded-xl font-bold transition-colors flex items-center justify-center gap-2 shadow-sm"
