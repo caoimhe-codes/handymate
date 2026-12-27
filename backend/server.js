@@ -5,6 +5,7 @@ import * as http from "http";
 import dotenv from "dotenv";
 import { GoogleGenAI } from "@google/genai";
 import cors from "cors";
+import { createVerifier, requireUser, tokenFromProtocols, WS_AUTH_PROTOCOL } from "./auth.js";
 
 dotenv.config({ override: true });
 
@@ -14,6 +15,12 @@ if (!GEMINI_API_KEY) {
     console.error("CRITICAL ERROR: GEMINI_API_KEY is not set in the backend environment!");
     process.exit(1);
 }
+
+// Only signed-in users of this Firebase project may use the Gemini-backed
+// endpoints. The project ID is public (it ships in the frontend), not a secret.
+const FIREBASE_PROJECT_ID = process.env.FIREBASE_PROJECT_ID || "southern-lane-490119-e6";
+const verifyIdToken = createVerifier({ projectId: FIREBASE_PROJECT_ID });
+const signedInOnly = requireUser(verifyIdToken);
 
 // Initialize the Google Gen AI SDK
 const ai = new GoogleGenAI({ apiKey: GEMINI_API_KEY });
@@ -28,7 +35,7 @@ app.get('/health', (req, res) => {
     res.json({ status: "ok" });
 });
 
-app.post('/api/summarize', async (req, res) => {
+app.post('/api/summarize', signedInOnly, async (req, res) => {
     try {
         const { transcript, experience, inventory, previousSummary, previousSteps, callState } = req.body;
         // "paused" means the call is still open and the job is not finished yet
@@ -95,7 +102,7 @@ app.post('/api/summarize', async (req, res) => {
     }
 });
 
-app.post('/api/detect-tools', async (req, res) => {
+app.post('/api/detect-tools', signedInOnly, async (req, res) => {
     try {
         const { imageBase64 } = req.body;
         if (!imageBase64) {
@@ -129,7 +136,25 @@ app.post('/api/detect-tools', async (req, res) => {
 });
 
 const server = http.createServer(app);
-const wss = new WebSocketServer({ server });
+const wss = new WebSocketServer({
+    server,
+    // Refuse the live call connection before it opens unless it carries a valid
+    // sign-in token, so no Gemini session is ever started for a stranger.
+    verifyClient: (info, done) => {
+        const token = tokenFromProtocols(info.req.headers["sec-websocket-protocol"]);
+        verifyIdToken(token)
+            .then((user) => {
+                info.req.user = user;
+                done(true);
+            })
+            .catch((e) => {
+                console.warn("Rejected live call without valid sign-in:", e.code || e.message);
+                done(false, 401, "Unauthorized");
+            });
+    },
+    // Echo back only our marker protocol, never the token itself
+    handleProtocols: (protocols) => (protocols.has(WS_AUTH_PROTOCOL) ? WS_AUTH_PROTOCOL : false),
+});
 
 wss.on('connection', async (clientWs, req) => {
     // Parse the context sent from the frontend URL

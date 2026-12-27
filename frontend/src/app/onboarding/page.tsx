@@ -4,6 +4,7 @@
 import { useState, useRef, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { db, auth } from "@/lib/firebase/config";
+import { apiHeaders } from "@/lib/api";
 import { doc, setDoc } from "firebase/firestore";
 import { onAuthStateChanged, User } from "firebase/auth";
 
@@ -121,7 +122,7 @@ export default function OnboardingPage() {
         const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080";
         const res = await fetch(`${apiUrl}/api/detect-tools`, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: await apiHeaders(),
             body: JSON.stringify({ imageBase64: base64Data })
         });
 
@@ -186,7 +187,7 @@ export default function OnboardingPage() {
                   const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080";
                   const res = await fetch(`${apiUrl}/api/detect-tools`, {
                       method: "POST",
-                      headers: { "Content-Type": "application/json" },
+                      headers: await apiHeaders(),
                       body: JSON.stringify({ imageBase64: base64Data })
                   });
           
