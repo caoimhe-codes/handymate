@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useLiveAPI } from "@/hooks/useLiveAPI";
 import { useRouter } from "next/navigation";
 import { db } from "@/lib/firebase/config";
+import { apiHeaders } from "@/lib/api";
 import { collection, addDoc, onSnapshot, query, orderBy, doc, updateDoc, getDoc } from "firebase/firestore";
 import Image from "next/image";
 import { loginWithGoogle, logout } from "@/lib/firebase/auth";
@@ -229,7 +230,7 @@ export default function Home() {
                     const apiUrl = getApiUrl();
                     const res = await fetch(`${apiUrl}/api/detect-tools`, {
                         method: "POST",
-                        headers: { "Content-Type": "application/json" },
+                        headers: await apiHeaders(),
                         body: JSON.stringify({ imageBase64: base64Data })
                     });
             
@@ -308,7 +309,7 @@ export default function Home() {
             const apiUrl = getApiUrl();
             const res = await fetch(`${apiUrl}/api/detect-tools`, {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                headers: await apiHeaders(),
                 body: JSON.stringify({ imageBase64: base64Data })
             });
 
@@ -347,7 +348,7 @@ export default function Home() {
         const apiUrl = getApiUrl();
         const res = await fetch(`${apiUrl}/api/summarize`, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: await apiHeaders(),
             body: JSON.stringify({
                 transcript: textToSummarize,
                 callState,

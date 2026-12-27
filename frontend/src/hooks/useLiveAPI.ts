@@ -1,6 +1,7 @@
 /* © 2026 Lonrú Consulting Ltd. | Active Architecture™ Powered by Lonrú Studios™ */
 // src/hooks/useLiveAPI.ts
 import { useState, useRef, useCallback } from 'react';
+import { getIdToken, WS_AUTH_PROTOCOL } from '@/lib/api';
 
 export interface ActiveProjectContext {
     summary?: string;
@@ -221,7 +222,11 @@ export function useLiveAPI(experience: string = "Unknown", inventory: string[] =
             
             const params = new URLSearchParams(queryObj);
             const wsUrl = process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:8080";
-            wsRef.current = new WebSocket(`${wsUrl}?${params.toString()}`);
+            // The backend only accepts signed-in users. Browsers cannot set headers
+            // on a WebSocket, so the token travels as a sub-protocol (not in the URL).
+            const idToken = await getIdToken();
+            if (!idToken) throw new Error("Not signed in");
+            wsRef.current = new WebSocket(`${wsUrl}?${params.toString()}`, [WS_AUTH_PROTOCOL, idToken]);
             
             wsRef.current.onopen = () => {
                 setConnected(true);
@@ -289,6 +294,7 @@ export function useLiveAPI(experience: string = "Unknown", inventory: string[] =
 
             wsRef.current.onclose = () => {
                 setConnected(false);
+                setIsConnecting(false); // also covers a connection the backend refused
                 console.log('Disconnected');
                 stopStreaming();
             };
