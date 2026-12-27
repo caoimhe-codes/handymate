@@ -5,6 +5,7 @@ import { useLiveAPI } from "@/hooks/useLiveAPI";
 import { useRouter } from "next/navigation";
 import { db } from "@/lib/firebase/config";
 import { apiHeaders } from "@/lib/api";
+import PrivacyNotice from "@/components/PrivacyNotice";
 import { collection, addDoc, onSnapshot, query, orderBy, doc, updateDoc, getDoc } from "firebase/firestore";
 import Image from "next/image";
 import { loginWithGoogle, logout } from "@/lib/firebase/auth";
@@ -65,7 +66,7 @@ export default function Home() {
     const [activeProject, setActiveProject] = useState<Project | null>(null);
 
     // Pass the context to the hook so it can send it to the backend
-    const { connected, connect, disconnect, stream, transcriptRef, isPaused, togglePause, isConnecting, flipCamera } = useLiveAPI(
+    const { connected, connect, disconnect, stream, transcriptRef, isPaused, togglePause, isConnecting, flipCamera, callError } = useLiveAPI(
         experience, 
         inventory, 
         activeProject ? { summary: activeProject.summary, steps: activeProject.steps } : null
@@ -234,6 +235,11 @@ export default function Home() {
                         body: JSON.stringify({ imageBase64: base64Data })
                     });
             
+                    if (res.status === 429) {
+                        const body = await res.json().catch(() => null);
+                        alert(body?.error || "You have reached today's tool scan limit.");
+                        return;
+                    }
                     if (!res.ok) throw new Error("API failed");
                     const detectedTools: string[] = await res.json();
                     if (Array.isArray(detectedTools) && detectedTools.length > 0) {
@@ -313,6 +319,11 @@ export default function Home() {
                 body: JSON.stringify({ imageBase64: base64Data })
             });
 
+            if (res.status === 429) {
+                const body = await res.json().catch(() => null);
+                alert(body?.error || "You have reached today's tool scan limit.");
+                return;
+            }
             if (!res.ok) throw new Error("API failed");
             const detectedTools: string[] = await res.json();
             if (Array.isArray(detectedTools) && detectedTools.length > 0) {
@@ -532,6 +543,7 @@ export default function Home() {
                                 {loginError}
                             </p>
                         )}
+                        <PrivacyNotice />
                     </div>
                 </div>
             </div>
@@ -802,6 +814,11 @@ export default function Home() {
                             </>
                         )}
                     </div>
+                    {!connected && callError && (
+                        <div role="alert" className="relative text-center text-xs font-semibold z-10 text-amber-300 max-w-md">
+                            {callError}
+                        </div>
+                    )}
                     {connected && saveStatus !== "idle" && (
                         <div role="status" className={`relative text-center text-xs font-semibold z-10 ${saveStatus === "error" ? "text-red-300" : saveStatus === "saved" ? "text-teal-300" : "text-teal-200/70"}`}>
                             {saveStatus === "saving" && "Saving your progress..."}

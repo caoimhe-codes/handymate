@@ -25,7 +25,8 @@ const sign = (o = {}) =>
         .sign(o.key ?? privateKey);
 
 test("accepts a valid token", async () => {
-    assert.deepEqual(await verify(await sign()), { uid: "uid-123", email: "user@example.com" });
+    assert.deepEqual(await verify(await sign()), { uid: "uid-123", email: "user@example.com", emailVerified: false });
+    assert.equal((await verify(await sign({ claims: { email_verified: true } }))).emailVerified, true);
 });
 
 test("rejects missing, malformed and wrongly issued tokens", async () => {

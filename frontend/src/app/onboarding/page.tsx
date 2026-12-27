@@ -126,6 +126,11 @@ export default function OnboardingPage() {
             body: JSON.stringify({ imageBase64: base64Data })
         });
 
+        if (res.status === 429) {
+            const body = await res.json().catch(() => null);
+            alert(body?.error || "You have reached today's tool scan limit.");
+            return;
+        }
         if (!res.ok) throw new Error("API completely failed");
         
         const detectedTools: string[] = await res.json();
@@ -191,6 +196,11 @@ export default function OnboardingPage() {
                       body: JSON.stringify({ imageBase64: base64Data })
                   });
           
+                  if (res.status === 429) {
+                      const body = await res.json().catch(() => null);
+                      alert(body?.error || "You have reached today's tool scan limit.");
+                      return;
+                  }
                   if (!res.ok) throw new Error("API failed");
                   const detectedTools: string[] = await res.json();
                   

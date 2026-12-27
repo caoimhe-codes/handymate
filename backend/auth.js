@@ -27,7 +27,7 @@ export function createVerifier({ projectId, keySet }) {
             algorithms: ["RS256"],
         });
         if (!payload.sub || typeof payload.sub !== "string") throw new Error("Token has no user");
-        return { uid: payload.sub, email: payload.email };
+        return { uid: payload.sub, email: payload.email, emailVerified: payload.email_verified === true };
     };
 }
 
@@ -39,6 +39,7 @@ export function requireUser(verifyIdToken) {
         if (!match) return res.status(401).json({ error: "Sign-in required" });
         try {
             req.user = await verifyIdToken(match[1]);
+            req.idToken = match[1];
             next();
         } catch (e) {
             console.warn("Rejected request with invalid sign-in token:", e.code || e.message);

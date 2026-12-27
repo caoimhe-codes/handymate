@@ -12,6 +12,8 @@ export function useLiveAPI(experience: string = "Unknown", inventory: string[] =
     const [connected, setConnected] = useState(false);
     const [isConnecting, setIsConnecting] = useState(false);
     const [isPaused, setIsPaused] = useState(false);
+    // Message from the backend when it refuses a call (for example the daily limit)
+    const [callError, setCallError] = useState<string | null>(null);
     const transcriptRef = useRef<string>("");
     
     const wsRef = useRef<WebSocket | null>(null);
@@ -196,6 +198,7 @@ export function useLiveAPI(experience: string = "Unknown", inventory: string[] =
         }
 
         setIsConnecting(true);
+        setCallError(null);
         try {
             // Instantiate AudioContext synchronously to prevent iOS Safari from suspending it silently
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -246,6 +249,12 @@ export function useLiveAPI(experience: string = "Unknown", inventory: string[] =
                 if (typeof data === 'string') {
                     try {
                         const parsed = JSON.parse(data);
+
+                        // The backend refused this call and is about to close it
+                        if (parsed.handymateError) {
+                            setCallError(parsed.handymateError.message || "HandyMate could not start this call.");
+                            return;
+                        }
                         
                         // If the agent is interrupted by user speech, flush the queue instantly
                         if (parsed.serverContent?.interrupted) {
@@ -362,5 +371,5 @@ export function useLiveAPI(experience: string = "Unknown", inventory: string[] =
         }
     }, []);
 
-    return { connected, connect, disconnect, stream, transcriptRef, isPaused, togglePause, isConnecting, flipCamera };
+    return { connected, connect, disconnect, stream, transcriptRef, isPaused, togglePause, isConnecting, flipCamera, callError };
 }
