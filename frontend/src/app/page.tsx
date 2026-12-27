@@ -342,7 +342,7 @@ export default function Home() {
     // Summarise the transcript and write it to the user's projects. Every save
     // in one call targets the same project, so pausing twice or pausing and
     // then ending never creates duplicates.
-    const saveProject = async (textToSummarize: string) => {
+    const saveProject = async (textToSummarize: string, callState: "paused" | "ended") => {
         if (!userId) return;
         const apiUrl = getApiUrl();
         const res = await fetch(`${apiUrl}/api/summarize`, {
@@ -350,6 +350,7 @@ export default function Home() {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
                 transcript: textToSummarize,
+                callState,
                 experience,
                 inventory: inventory.join(", "),
                 activeProjectId: activeProject?.id,
@@ -392,7 +393,7 @@ export default function Home() {
             return;
         }
         setSaveStatus("saving");
-        const job = saveProject(text)
+        const job = saveProject(text, "paused")
             .then(() => {
                 lastSavedLengthRef.current = text.length;
                 setSaveStatus("saved");
@@ -453,7 +454,7 @@ export default function Home() {
         try {
             // Let any quiet save finish first so we update its project, not add a second
             if (saveInFlightRef.current) await saveInFlightRef.current;
-            await saveProject(textToSummarize);
+            await saveProject(textToSummarize, "ended");
 
             sessionProjectIdRef.current = null;
             lastSavedLengthRef.current = 0;
@@ -736,16 +737,8 @@ export default function Home() {
                 </div>
 
                 {/* Control Bar */}
-                <div className="h-32 bg-teal-950/80 backdrop-blur-2xl border-t border-teal-800/40 flex items-center justify-center px-6 relative z-20">
+                <div className="min-h-32 py-3 bg-teal-950/80 backdrop-blur-2xl border-t border-teal-800/40 flex flex-col items-center justify-center gap-2 px-6 relative z-20">
                     <div className="absolute inset-0 bg-gradient-to-t from-teal-900/20 to-transparent pointer-events-none" />
-                    {connected && saveStatus !== "idle" && (
-                        <div role="status" className={`absolute bottom-2 left-0 right-0 text-center text-xs font-semibold z-10 ${saveStatus === "error" ? "text-red-300" : saveStatus === "saved" ? "text-teal-300" : "text-teal-200/70"}`}>
-                            {saveStatus === "saving" && "Saving your progress..."}
-                            {saveStatus === "saved" && "Progress saved to your projects"}
-                            {saveStatus === "nothing" && "Nothing to save yet"}
-                            {saveStatus === "error" && "Could not save progress. Press End Call to try again."}
-                        </div>
-                    )}
                     <div className="flex gap-6 items-center relative z-10">
                         {!connected ? (
                             <button 
@@ -808,6 +801,14 @@ export default function Home() {
                             </>
                         )}
                     </div>
+                    {connected && saveStatus !== "idle" && (
+                        <div role="status" className={`relative text-center text-xs font-semibold z-10 ${saveStatus === "error" ? "text-red-300" : saveStatus === "saved" ? "text-teal-300" : "text-teal-200/70"}`}>
+                            {saveStatus === "saving" && "Saving your progress..."}
+                            {saveStatus === "saved" && "Progress saved to your projects"}
+                            {saveStatus === "nothing" && "Nothing to save yet"}
+                            {saveStatus === "error" && "Could not save progress. Press End Session to try again."}
+                        </div>
+                    )}
                 </div>
 
                 {/* Past Projects Section */}

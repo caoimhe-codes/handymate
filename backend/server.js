@@ -30,11 +30,15 @@ app.get('/health', (req, res) => {
 
 app.post('/api/summarize', async (req, res) => {
     try {
-        const { transcript, experience, inventory, previousSummary, previousSteps } = req.body;
+        const { transcript, experience, inventory, previousSummary, previousSteps, callState } = req.body;
+        // "paused" means the call is still open and the job is not finished yet
+        const isPaused = callState === "paused";
         
         let prompt = `
             You are HandyMate, an expert contractor.
-            The user just finished a video help call. Here is a description or transcript of the repair task:
+            ${isPaused
+                ? "The user has PAUSED a video help call part-way through. The job is still in progress and is NOT finished. Here is the transcript so far:"
+                : "The user just finished a video help call. Here is a description or transcript of the repair task:"}
             "${transcript}"
         `;
 
@@ -56,7 +60,9 @@ app.post('/api/summarize', async (req, res) => {
             {
                 "title": "A short, catchy title (e.g. Fixing the Leaky Sink)",
                 "summary": "A 1-sentence summary of what was discussed.",
-                "status": "Either 'Completed' if they fixed it, or 'Pending Tools' if they need to acquire items first.",
+                "status": "${isPaused
+                    ? "Either 'In Progress', or 'Pending Tools' if they need to acquire items first. Never 'Completed', because the call is only paused."
+                    : "Exactly one of: 'Completed' only if the transcript clearly shows the repair was finished and working, 'Pending Tools' if they need to acquire items first, or 'In Progress' if the call ended before the job was done."}",
                 "estimatedTime": "E.g. '15 mins', '1 hour'. You MUST provide a concrete time estimate based on standard contractor times. DO NOT output 'Unknown'.",
                 "toolsNeeded": ["Item 1 to buy/borrow", "Item 2"], 
                 "steps": [
@@ -77,7 +83,12 @@ app.post('/api/summarize', async (req, res) => {
         });
 
         const cleanText = response.text.replace(/```(json)?/gi, '').trim();
-        res.json(JSON.parse(cleanText));
+        const summary = JSON.parse(cleanText);
+        // Safety net: a paused call can never be reported as completed
+        if (isPaused && typeof summary.status === "string" && /complete/i.test(summary.status)) {
+            summary.status = "In Progress";
+        }
+        res.json(summary);
     } catch (e) {
         console.error("Summary Generation Error:", e);
         res.status(500).json({ error: "Failed to generate summary" });
