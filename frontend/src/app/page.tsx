@@ -454,6 +454,31 @@ export default function Home() {
         return () => document.removeEventListener("visibilitychange", onHidden);
     }, [connected]);
 
+    // Keep the phone screen awake during a call so it does not lock mid-repair.
+    // The browser drops the lock whenever the tab is hidden, so take it again
+    // when the tab comes back. Unsupported browsers simply skip this.
+    useEffect(() => {
+        if (!connected || typeof navigator === "undefined" || !("wakeLock" in navigator)) return;
+        let lock: WakeLockSentinel | null = null;
+        let cancelled = false;
+        const acquire = async () => {
+            if (cancelled || document.visibilityState !== "visible") return;
+            try {
+                lock = await navigator.wakeLock.request("screen");
+                if (cancelled) lock.release().catch(() => {});
+            } catch (e) {
+                console.warn("Could not keep the screen awake", e);
+            }
+        };
+        acquire();
+        document.addEventListener("visibilitychange", acquire);
+        return () => {
+            cancelled = true;
+            document.removeEventListener("visibilitychange", acquire);
+            lock?.release().catch(() => {});
+        };
+    }, [connected]);
+
     const handleGenerateSummary = async (autoTranscript?: unknown) => {
         const textToSummarize = typeof autoTranscript === "string" ? autoTranscript : summaryInput;
         if (!textToSummarize.trim() || !userId) return;

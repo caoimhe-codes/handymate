@@ -207,7 +207,16 @@ export function useLiveAPI(experience: string = "Unknown", inventory: string[] =
             // audio is used. Explicitly resuming it here ensures it's in the 'running' state.
             await audioContextRef.current.resume();
             
-            const newStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
+            // On phones and tablets start with the rear camera, since the user is
+            // showing HandyMate the job. Laptops keep their normal webcam. "ideal"
+            // means a device without that camera still gets one rather than failing.
+            const isTouchDevice = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+            const startFacing: 'user' | 'environment' = isTouchDevice ? 'environment' : 'user';
+            const newStream = await navigator.mediaDevices.getUserMedia({
+                audio: true,
+                video: { facingMode: { ideal: startFacing } },
+            });
+            facingModeRef.current = startFacing;
             streamRef.current = newStream;
             setStream(newStream);
             
