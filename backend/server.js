@@ -6,6 +6,7 @@ import dotenv from "dotenv";
 import { GoogleGenAI } from "@google/genai";
 import cors from "cors";
 import { createVerifier, requireUser, tokenFromProtocols, WS_AUTH_PROTOCOL } from "./auth.js";
+import { createUsageStore, limitMessage } from "./usage.js";
 
 dotenv.config({ override: true });
 
@@ -21,6 +22,24 @@ if (!GEMINI_API_KEY) {
 const FIREBASE_PROJECT_ID = process.env.FIREBASE_PROJECT_ID || "southern-lane-490119-e6";
 const verifyIdToken = createVerifier({ projectId: FIREBASE_PROJECT_ID });
 const signedInOnly = requireUser(verifyIdToken);
+
+// Daily limits per signed-in user. Accounts listed in UNLIMITED_EMAILS are
+// still logged but never blocked.
+const intFromEnv = (name, fallback) => {
+    const n = Number.parseInt(process.env[name] ?? "", 10);
+    return Number.isFinite(n) && n >= 0 ? n : fallback;
+};
+const DAILY_LIMITS = {
+    calls: intFromEnv("DAILY_CALL_LIMIT", 5),
+    scans: intFromEnv("DAILY_SCAN_LIMIT", 10),
+    // summaries are logged but not limited
+};
+const usage = createUsageStore({
+    projectId: FIREBASE_PROJECT_ID,
+    databaseId: process.env.FIRESTORE_DATABASE_ID || "google-agents-handymate",
+    limits: DAILY_LIMITS,
+    unlimitedEmails: (process.env.UNLIMITED_EMAILS || "caoimhe@lonruconsulting.com").split(","),
+});
 
 // Initialize the Google Gen AI SDK
 const ai = new GoogleGenAI({ apiKey: GEMINI_API_KEY });
@@ -38,6 +57,7 @@ app.get('/health', (req, res) => {
 app.post('/api/summarize', signedInOnly, async (req, res) => {
     try {
         const { transcript, experience, inventory, previousSummary, previousSteps, callState } = req.body;
+        await usage.consume(req.user, req.idToken, "summaries"); // logged only, never blocked
         // "paused" means the call is still open and the job is not finished yet
         const isPaused = callState === "paused";
         
@@ -109,6 +129,11 @@ app.post('/api/detect-tools', signedInOnly, async (req, res) => {
              return res.status(400).json({ error: "Missing imageBase64 payload" });
         }
 
+        const scanUse = await usage.consume(req.user, req.idToken, "scans");
+        if (!scanUse.allowed) {
+            return res.status(429).json({ error: limitMessage("scans", scanUse.limit), code: "daily_limit" });
+        }
+
         const prompt = "Look extremely closely at this image. Identify any and all DIY tools, hardware, or materials (e.g. Hammer, Screws, Wrench, Pliers, Nails, Tape, Drill, etc.). Even if the tool is blurry, held in a hand, or partially obscured, list it. Return ONLY a JSON array of strings, e.g. ['Hammer', 'Wrench', 'Duct Tape']. Do not wrap the response in markdown blocks.";
 
         const response = await ai.models.generateContent({
@@ -145,6 +170,7 @@ const wss = new WebSocketServer({
         verifyIdToken(token)
             .then((user) => {
                 info.req.user = user;
+                info.req.idToken = token;
                 done(true);
             })
             .catch((e) => {
@@ -165,6 +191,15 @@ wss.on('connection', async (clientWs, req) => {
     const activeProjectSteps = urlParams.get('activeProjectSteps');
     
     console.log(`Client connected. Profile: [Level: ${experience}] [Tools: ${inventory}]`);
+
+    // Count this call against the user's daily limit before any Gemini session starts.
+    const callUse = await usage.consume(req.user, req.idToken, "calls");
+    if (!callUse.allowed) {
+        const message = limitMessage("calls", callUse.limit);
+        clientWs.send(JSON.stringify({ handymateError: { code: "daily_limit", message } }));
+        clientWs.close(4429, "Daily limit reached");
+        return;
+    }
 
     let session = null;
     
