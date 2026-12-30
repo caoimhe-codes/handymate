@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { db } from "@/lib/firebase/config";
 import { apiHeaders } from "@/lib/api";
 import PrivacyNotice from "@/components/PrivacyNotice";
+import { isOwner } from "@/lib/owner";
 import { collection, addDoc, onSnapshot, query, orderBy, doc, updateDoc, getDoc } from "firebase/firestore";
 import Image from "next/image";
 import { loginWithGoogle, logout } from "@/lib/firebase/auth";
@@ -651,6 +652,11 @@ export default function Home() {
                                 <>
                                     <div className="text-xs text-teal-300/70 mb-1 border-t border-teal-800/50 pt-3">Authenticated As:</div>
                                     <div className="font-medium text-xs text-teal-100 truncate mb-3">{authUser.email}</div>
+                                    {isOwner(authUser.email) && (
+                                        <a href="/admin" className="block w-full py-2 mb-2 text-center bg-teal-500/10 hover:bg-teal-500/20 text-teal-300 border border-teal-500/30 rounded-lg text-xs font-bold">
+                                            Usage (owner)
+                                        </a>
+                                    )}
                                     <button 
                                         onClick={async () => {
                                             try {
