@@ -111,3 +111,38 @@ To run this project locally for judging or development:
 ## ☁️ Proof of Deployment (Google Cloud)
 HandyMate fulfills the competition requirement of utilizing Google Cloud Architecture. 
 The entire production Next.js frontend routes its WebSocket `<canvas>` frame extraction and WebAudio PCM buffers directly through the Node.js payload wrapper, which is containerized via Docker and actively deployed via **Google Cloud Run** (`https://handymate...run.app`). The database state is managed securely via **Google Firebase/Firestore**.
+
+## 🧭 Current deployment and operations (updated 30 December 2026)
+
+This section describes how HandyMate is hosted and run today. The sections above are the original project write-up and are kept as written.
+
+### Where it runs
+- **Site:** https://handymate.vercel.app/ (Vercel, deploys automatically from `main`).
+- **Backend:** https://handymate-backend-96j5.onrender.com (Render, Docker, deploys automatically from `main`). It is on a free instance, so it sleeps when idle. The site wakes it by calling `/health` as soon as a page opens, and the Call button shows a waking-up state until it answers.
+- **Accounts and data:** Firebase Authentication (Google sign-in) and Firestore, in the Google Cloud project `google-agents` (ID `southern-lane-490119-e6`), database `google-agents-handymate`.
+
+### Access and limits
+- Every Gemini-backed backend route requires a signed-in user. The backend verifies the Firebase ID token (see `backend/auth.js`).
+- Daily limits per account are set on the backend host: `DAILY_CALL_LIMIT` (currently 3) and `DAILY_SCAN_LIMIT` (default 10). Accounts in `UNLIMITED_EMAILS` are logged but never blocked.
+- Usage is counted per account per day in the Firestore `usage` collection (see `backend/usage.js`). The owner can view it at `/admin`.
+- Firestore security rules live in `firestore.rules`. They are published by hand in the Firebase console (Firestore > Rules), so keep the file and the console in step.
+
+### Settings
+| Where | Name | Purpose |
+| :--- | :--- | :--- |
+| Render | `GEMINI_API_KEY` | Gemini API key (secret) |
+| Render | `DAILY_CALL_LIMIT`, `DAILY_SCAN_LIMIT` | Daily limits per account (optional) |
+| Render | `UNLIMITED_EMAILS` | Comma-separated uncapped accounts (optional) |
+| Render | `FIREBASE_PROJECT_ID`, `FIRESTORE_DATABASE_ID` | Override the defaults in `backend/server.js` (optional) |
+| Vercel | `NEXT_PUBLIC_WS_URL`, `NEXT_PUBLIC_API_URL` | Backend addresses |
+| Vercel | `NEXT_PUBLIC_FIREBASE_*` | Firebase web config |
+| Vercel | `NEXT_PUBLIC_OWNER_EMAIL` | Owner account for `/admin` (optional) |
+
+### Working on it
+- Backend tests: `cd backend && npm test`.
+- Changes go through pull requests. Merging to `main` deploys both the site and the backend.
+- Google sign-in does not work on Vercel preview addresses unless the address is added to Firebase authorised domains, so sign-in flows are tested on the live site.
+- On an iPhone, add the site to the home screen from the browser with Open as Web App turned off, so it opens in the default browser.
+
+---
+Lonrú Consulting Ltd. © 2026 Lonrú Consulting Ltd. All Rights Reserved.

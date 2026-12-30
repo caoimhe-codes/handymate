@@ -4,3 +4,6 @@ node_modules
 .DS_Store
 dist
 build
+
+# local npm cache (should never be committed)
+.npm-cache
