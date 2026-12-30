@@ -37,6 +37,9 @@ export default function Home() {
     const [userId, setUserId] = useState<string | null>(null);
     const [authUser, setAuthUser] = useState<User | null>(null);
     const [isAuthReady, setIsAuthReady] = useState(false);
+    // Loading-screen hints: taking a while, or the account could not be reached
+    const [slowLoad, setSlowLoad] = useState(false);
+    const [profileLoadFailed, setProfileLoadFailed] = useState(false);
     const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
     // False while the backend host is still waking from sleep
     const [backendReady, setBackendReady] = useState(false);
@@ -110,6 +113,13 @@ export default function Home() {
         return () => { cancelled = true; };
     }, []);
 
+    // After a few seconds on the loading screen, say what is happening
+    useEffect(() => {
+        if (isAuthReady) return;
+        const t = setTimeout(() => setSlowLoad(true), 6000);
+        return () => clearTimeout(t);
+    }, [isAuthReady]);
+
     useEffect(() => {
         if (typeof window === "undefined") return;
         const unsubscribe = onAuthStateChanged(auth, async (user) => {
@@ -117,44 +127,50 @@ export default function Home() {
                 setAuthUser(user);
                 setUserId(user.uid);
 
-                // The account (Firestore) is the source of truth for the profile,
-                // so a new device or browser restores it instead of re-onboarding.
-                let exp: string | null = null;
-                let inv: string[] | null = null;
-                try {
-                    const snap = await getDoc(doc(db, "users", user.uid));
-                    const data = snap.data();
-                    if (data && typeof data.experienceLevel === "string" && Array.isArray(data.inventory)) {
-                        exp = data.experienceLevel;
-                        inv = data.inventory as string[];
-                    }
-                } catch (e) {
-                    console.error("Could not load profile from account", e);
-                }
-
-                // Fall back to this browser's saved copy (offline, or older accounts)
-                if (exp === null || inv === null) {
-                    const localExp = localStorage.getItem("handymate_experience");
-                    const localInv = localStorage.getItem("handymate_inventory");
-                    if (localExp && localInv) {
-                        try {
-                            inv = JSON.parse(localInv);
-                            exp = localExp;
-                        } catch {
-                            inv = null;
-                        }
-                    }
-                }
-
-                if (exp === null || inv === null) {
-                    router.push("/onboarding");
-                } else {
+                const applyProfile = (exp: string, inv: string[]) => {
                     localStorage.setItem("handymate_user_id", user.uid);
                     localStorage.setItem("handymate_experience", exp);
                     localStorage.setItem("handymate_inventory", JSON.stringify(inv));
                     setExperience(exp);
                     setInventory(inv);
                     setIsAuthReady(true);
+                };
+
+                // 1. Show the app straight away from this browser's saved copy, if
+                //    it belongs to this account. Waiting on the network here left
+                //    people on a blank loading screen when Firestore was slow.
+                let cached = false;
+                const cachedUid = localStorage.getItem("handymate_user_id");
+                const localExp = localStorage.getItem("handymate_experience");
+                const localInv = localStorage.getItem("handymate_inventory");
+                if (localExp && localInv && (!cachedUid || cachedUid === user.uid)) {
+                    try {
+                        const parsed = JSON.parse(localInv);
+                        if (Array.isArray(parsed)) {
+                            applyProfile(localExp, parsed as string[]);
+                            cached = true;
+                        }
+                    } catch {
+                        // unreadable cache: fall through to the account copy
+                    }
+                }
+
+                // 2. The account (Firestore) stays the source of truth: refresh
+                //    from it in the background, or wait for it on a new device.
+                try {
+                    const snap = await getDoc(doc(db, "users", user.uid));
+                    const data = snap.data();
+                    if (data && typeof data.experienceLevel === "string" && Array.isArray(data.inventory)) {
+                        applyProfile(data.experienceLevel, data.inventory as string[]);
+                    } else if (!cached) {
+                        // Signed in, reachable, and genuinely no profile yet
+                        router.push("/onboarding");
+                    }
+                } catch (e) {
+                    console.error("Could not load profile from account", e);
+                    // No saved copy and the account could not be reached. Do not
+                    // send them to onboarding, which would overwrite a real profile.
+                    if (!cached) setProfileLoadFailed(true);
                 }
             } else {
                 setAuthUser(null);
@@ -514,8 +530,27 @@ export default function Home() {
 
     if (!isAuthReady) {
         return (
-            <div className="min-h-screen bg-teal-950 text-teal-50 flex items-center justify-center">
-                <span className="w-10 h-10 border-4 border-teal-800 border-t-teal-400 rounded-full animate-spin"></span>
+            <div className="min-h-screen bg-teal-950 text-teal-50 flex flex-col items-center justify-center gap-6 px-6 text-center">
+                {!profileLoadFailed && (
+                    <span className="w-10 h-10 border-4 border-teal-800 border-t-teal-400 rounded-full animate-spin"></span>
+                )}
+                {profileLoadFailed ? (
+                    <>
+                        <p className="text-sm text-teal-200/80 max-w-xs">
+                            HandyMate could not load your profile. Check your connection and try again.
+                        </p>
+                        <button
+                            onClick={() => window.location.reload()}
+                            className="px-5 py-2 rounded-xl bg-teal-500 text-teal-950 font-bold"
+                        >
+                            Try again
+                        </button>
+                    </>
+                ) : slowLoad ? (
+                    <p className="text-sm text-teal-200/80 max-w-xs">
+                        Loading your profile. This is taking longer than usual.
+                    </p>
+                ) : null}
             </div>
         );
     }
